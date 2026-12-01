@@ -45,33 +45,19 @@ Forms.IconToolButton {
     Accessible.name: busy ? "Loading" : label
     contentItem.visible: !busy
 
-    // The style's grey ring on the light library; on the dark player and
-    // the accent disc a white one (images/spinner.png: the same ring, its
-    // shades as white's opacity), as the white pictures are.
+    // The style's spinner, the size of the picture it stands in for. The
+    // style draws its ring white on a dark palette.window: the dark player
+    // and the accent disc are dark under it (the accent is too light for the
+    // style to tell), the light library is not.
     BusyIndicator {
         objectName: "iconButtonBusy"
         anchors.centerIn: parent
-        running: button.busy && button.onLight
-        visible: running
-    }
-    Image {
-        objectName: "iconButtonBusyLight"
-        anchors.centerIn: parent
         width: button.iconSize
         height: button.iconSize
-        visible: button.busy && !button.onLight
-        source: visible ? "../images/spinner.png" : ""
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
-
-        RotationAnimator on rotation {
-            running: button.busy && !button.onLight
-            loops: Animation.Infinite
-            from: 0
-            to: 360
-            duration: 800
-        }
+        padding: 0
+        palette.window: button.onLight ? "#ffffff" : "#000000"
+        running: button.busy
+        visible: running
     }
 
     background: Rectangle {
