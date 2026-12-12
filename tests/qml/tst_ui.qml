@@ -1167,6 +1167,131 @@ Item {
             settle();
         }
 
+        // Downloads, against a fake music streaming service: Download in the
+        // menu of a song of a service that lets its music be kept and not of
+        // one that does not; Stop Downloading while it runs; the Downloads
+        // row and page; a downloaded song plays from its file and can be
+        // deleted; an album's menu downloads what is not there yet.
+        function test_18c_downloads() {
+            var fixture = root.fixtures + "/Ana Ray/Red Sky/01 Red Song 1.mp3";
+            var list = [], posts = [];
+            root.app.streaming.transport = function(method, url, body, done) {
+                var path = url.replace(/^http:\/\/127\.0\.0\.1:8730/, "").replace(/\?.*$/, "");
+                if (method === "POST")
+                    posts.push(path + " " + (body.trackId || body.id));
+                if (method === "GET" && path === "/providers")
+                    return done(200, { providers: [{ id: "jellyfin", name: "Jellyfin", browse: true, download: true },
+                                                   { id: "tidal", name: "Tidal" }] });
+                if (method === "GET" && path === "/downloads")
+                    return done(200, { downloads: list, downloading: list.filter(function(d) { return d.state !== "done" && d.state !== "failed"; }).length });
+                if (method === "POST" && path === "/provider/jellyfin/download") {
+                    list = list.concat([{ id: "jellyfin:" + body.trackId, provider: "jellyfin", trackId: body.trackId, title: body.title,
+                                          artist: body.artist, album: body.album, state: "downloading", progress: 0.4, bytes: 400, size: 1000 }]);
+                    return done(200, { download: list[list.length - 1] });
+                }
+                if (method === "POST" && (path === "/downloads/cancel" || path === "/downloads/delete")) {
+                    list = list.filter(function(d) { return d.id !== body.id; });
+                    return done(200, { ok: true });
+                }
+                if (method === "GET" && path === "/provider/jellyfin/album")
+                    return done(200, { tracks: [{ id: "a1", provider: "jellyfin", title: "One", artist: "Ana Ray", album: "Red Sky", track: 1, path: "jellyfin:a1" },
+                                                { id: "a2", provider: "jellyfin", title: "Two", artist: "Ana Ray", album: "Red Sky", track: 2, path: "jellyfin:a2" }] });
+                done(404, { error: "no" });
+            };
+            root.app.streaming.refresh();
+            tryVerify(function() { return root.app.streaming.provider("jellyfin") !== null; });
+            var labels = function() { return root.app.sheet.choices.map(function(c) { return c.label; }); };
+            var song = { path: "jellyfin:a1", title: "One", artist: "Ana Ray", album: "Red Sky", track: 1, provider: "jellyfin", remote: true };
+
+            // A service that only streams: no Download.
+            root.app.songMenu({ path: "tidal:1", title: "T", artist: "A", album: "B", provider: "tidal", remote: true }, null);
+            verify(labels().indexOf("Download") < 0, JSON.stringify(labels()));
+            root.app.sheet.hide();
+            // A file on the device: none either.
+            root.app.songMenu(root.app.library.lib.songs[0], null);
+            verify(labels().indexOf("Download") < 0, JSON.stringify(labels()));
+            root.app.sheet.hide();
+
+            root.app.lastNotification = "";
+            root.app.songMenu(song, null);
+            chooseInSheet("Download");
+            tryCompare(root.app.streaming, "downloading", 1);
+            compare(posts.join(", "), "/provider/jellyfin/download a1");
+            compare(root.app.lastNotification, "Downloading “One”.");
+
+            // The Downloads row under Streaming, and its page.
+            var lp = root.app.pageStack.get(0);
+            lp.category = "streaming";
+            var rowItem = null;
+            tryVerify(function() { rowItem = findByName(root.app.contentItem, "downloadsRow"); return rowItem !== null && rowItem.visible; }, 3000);
+            compare(rowItem.subtitle, "1 song \u00b7 1 downloading");
+            mouseClick(rowItem);
+            var page = null;
+            tryVerify(function() { page = findByName(root.app.contentItem, "downloadsPage"); return page !== null; }, 3000);
+            var dl = findByName(page, "downloadsPageList");
+            tryCompare(dl, "count", 1);
+            settle();
+            screenshot("downloads");
+
+            // While it runs: Stop Downloading, in the song's menu and the page's.
+            root.app.songMenu(song, null);
+            verify(labels().indexOf("Stop Downloading") >= 0 && labels().indexOf("Download") < 0, JSON.stringify(labels()));
+            root.app.sheet.hide();
+            root.app.downloadMenu(root.app.streaming.downloadList[0]);
+            compare(labels(), ["Stop Downloading"]);
+            root.app.sheet.hide();
+
+            // It becomes whole: told, and it plays from its file.
+            root.app.lastNotification = "";
+            list = [{ id: "jellyfin:a1", provider: "jellyfin", trackId: "a1", title: "One", artist: "Ana Ray", album: "Red Sky",
+                      state: "done", progress: 1, path: fixture }];
+            root.app.streaming.refreshDownloads();
+            tryCompare(root.app, "lastNotification", "“One” is downloaded.");
+            compare(root.app.streaming.downloadState(song), "done");
+            // Tapped in the page, as a finger does (the row has a copy of
+            // the download, not the list's object).
+            tryVerify(function() { return dl.itemAtIndex(0) !== null && dl.itemAtIndex(0).modelData.state === "done"; }, 3000);
+            mouseClick(dl.itemAtIndex(0), 40, dl.itemAtIndex(0).height / 2);
+            tryVerify(function() { return root.app.player.current !== null && root.app.player.current.path === fixture; }, 5000);
+            root.app.player.clearQueue();
+
+            // The album: only what is not on the device yet.
+            posts = [];
+            root.app.albumMenu({ id: "al1", provider: "jellyfin", title: "Red Sky", artist: "Ana Ray", remote: true });
+            tryVerify(function() { return labels().indexOf("Download All") >= 0; }, 3000);
+            chooseInSheet("Download All");
+            tryCompare(root.app.streaming, "downloading", 1);
+            compare(posts.join(", "), "/provider/jellyfin/download a2");
+
+            // Delete Download, from the song's menu.
+            posts = [];
+            root.app.songMenu(song, null);
+            verify(labels().indexOf("Delete Download") >= 0, JSON.stringify(labels()));
+            chooseInSheet("Delete Download");
+            tryCompare(root.app.streaming.downloadList, "length", 1);
+            compare(posts.join(", "), "/downloads/delete jellyfin:a1");
+            compare(root.app.streaming.downloadState(song), "none");
+
+            // A failed one: Try Again asks for it anew, Remove forgets it.
+            list = [{ id: "jellyfin:a3", provider: "jellyfin", trackId: "a3", title: "Three", artist: "Ana Ray", album: "Red Sky",
+                      state: "failed", error: "the download broke off" }];
+            root.app.streaming.refreshDownloads();
+            tryVerify(function() { return root.app.streaming.downloadState({ path: "jellyfin:a3", remote: true }) === "failed"; });
+            root.app.downloadMenu(root.app.streaming.downloadList[0]);
+            compare(labels(), ["Try Again", "Remove"]);
+            posts = [];
+            chooseInSheet("Try Again");
+            tryVerify(function() { return posts.length === 1; });
+            compare(posts[0], "/provider/jellyfin/download a3");
+
+            list = [];
+            root.app.streaming.refreshDownloads();
+            tryCompare(root.app.streaming, "downloading", 0);
+            root.app.pageStack.pop(null);
+            lp.category = "home";
+            settle();
+        }
+
         // Every main screen at every size the app has to look right at:
         // a phone (480x800, and the small 320x480), the Q25's square
         // (720x720), a tablet both ways (1024x768, 768x1024).

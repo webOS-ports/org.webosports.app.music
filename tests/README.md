@@ -56,7 +56,9 @@ writing calls.
   its account, favourite streamed tracks kept (also across a restart), how
   a service playlist counts (stations for radio), StreamingStore against a
   fake music streaming service (no daemon,
-  providers, search, errors, resolve), Player resolving streamed tracks (to
+  providers, search, errors, resolve; downloads - only for a service that
+  lets its music be kept, what each is asked with, the list by id, one
+  signal when a download becomes whole, stop and delete), Player resolving streamed tracks (to
   the fixture files), skipping one that does not resolve, and handing
   Spotify to SpotifyEngine and back, and SpotifyEngine's Connect calls and
   end-of-track guess (stopped near the end is an end, paused mid-track is

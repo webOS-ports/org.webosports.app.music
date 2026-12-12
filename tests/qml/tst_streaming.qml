@@ -117,6 +117,12 @@ Item {
     }
 
     SignalSpy {
+        id: finishedSpy
+        target: store
+        signalName: "downloadFinished"
+    }
+
+    SignalSpy {
         id: endSpy
         target: spotify
         signalName: "endOfMedia"
@@ -309,6 +315,75 @@ Item {
             var u = Streaming.track({ id: "s2", provider: "subsonic", title: "T", track: -1 }, "Subsonic");
             compare(u.track, 0);
             compare(u.disc, 0);
+        }
+
+        // Downloads: which tracks, what the service is asked with, how far.
+        function test_signed_in_download() {
+            var got = Streaming.signedIn([{ id: "jellyfin", name: "Jellyfin", download: true },
+                                          { id: "tidal", name: "Tidal" },
+                                          { id: "jamendo", name: "Jamendo", download: "yes" }], null);
+            compare(got.map(function(p) { return p.id + ":" + p.download; }).join(" "),
+                    "jamendo:false jellyfin:true tidal:false");
+        }
+
+        function test_download_id() {
+            compare(Streaming.downloadId(Streaming.track({ id: "9", provider: "jamendo", path: "jamendo:9" })), "jamendo:9");
+            compare(Streaming.downloadId({ path: "plex:srv.12", remote: true }), "plex:srv.12");
+            compare(Streaming.downloadId({ path: "spotify:track:x", remote: true }), "");
+            compare(Streaming.downloadId({ path: "/media/internal/a.mp3" }), "");
+            compare(Streaming.downloadId({ path: "jamendo:9" }), "");
+            compare(Streaming.downloadId(null), "");
+        }
+
+        function test_download_request() {
+            var t = Streaming.track({ id: "7", provider: "jellyfin", title: "Song", artist: "Ana", album: "Sky",
+                                      track: 3, disc: 2, path: "jellyfin:7" }, "Jellyfin");
+            compare(JSON.stringify(Streaming.downloadRequest(t, "Jellyfin")),
+                    JSON.stringify({ trackId: "7", title: "Song", artist: "Ana", album: "Sky", track: 3, disc: 2 }));
+            // No artist or album from the service: not the service's name in their place.
+            var bare = Streaming.track({ id: "live1", provider: "archive", title: "A Concert", path: "archive:live1" }, "Internet Archive");
+            compare(bare.artist, "Internet Archive");
+            compare(JSON.stringify(Streaming.downloadRequest(bare, "Internet Archive")),
+                    JSON.stringify({ trackId: "live1", title: "A Concert", artist: "", album: "", track: 0, disc: 0 }));
+            // An artist with no album keeps the artist.
+            var solo = Streaming.track({ id: "2", provider: "archive", title: "T", artist: "Band", path: "archive:2" }, "Internet Archive");
+            var req = Streaming.downloadRequest(solo, "Internet Archive");
+            compare(req.artist, "Band");
+            compare(req.album, "");
+        }
+
+        function test_download_state() {
+            var by = Streaming.downloadsById([{ id: "jamendo:9", state: "downloading", progress: 0.5 }, null, { state: "done" },
+                                              { id: "jamendo:8", state: "done" }, { id: "jamendo:7", state: "odd" }]);
+            compare(Object.keys(by).sort().join(" "), "jamendo:7 jamendo:8 jamendo:9");
+            compare(Streaming.downloadState(by, { path: "jamendo:9", remote: true }), "downloading");
+            compare(Streaming.downloadState(by, { path: "jamendo:8", remote: true }), "done");
+            compare(Streaming.downloadState(by, { path: "jamendo:7", remote: true }), "none");
+            compare(Streaming.downloadState(by, { path: "jamendo:1", remote: true }), "none");
+            compare(Streaming.downloadState(null, { path: "jamendo:1", remote: true }), "none");
+            compare(Streaming.downloadsById("x") !== null, true);
+        }
+
+        function test_finished_downloads() {
+            var before = Streaming.downloadsById([{ id: "a:1", state: "downloading" }, { id: "a:2", state: "done" }, { id: "a:3", state: "queued" }]);
+            var after = Streaming.downloadsById([{ id: "a:1", state: "done" }, { id: "a:2", state: "done" }, { id: "a:3", state: "downloading" },
+                                                 { id: "a:4", state: "done" }]);
+            // Only what was on its way and is whole now: not one already done, nor one first seen done.
+            compare(Streaming.finishedDownloads(before, after).map(function(d) { return d.id; }).join(" "), "a:1");
+            compare(Streaming.finishedDownloads({}, after).length, 0);
+        }
+
+        function test_download_line() {
+            compare(Streaming.downloadLine({ state: "done", artist: "Ana", album: "Sky" }), "Ana \u2014 Sky");
+            compare(Streaming.downloadLine({ state: "downloading", progress: 0.426, artist: "Ana", album: "" }), "Ana \u00b7 Downloading 43%");
+            compare(Streaming.downloadLine({ state: "downloading", progress: 7 }), "Downloading 100%");
+            compare(Streaming.downloadLine({ state: "queued", artist: "", album: "" }), "Waiting");
+            compare(Streaming.downloadLine({ state: "failed", error: "the download broke off", artist: "Ana" }),
+                    "Ana \u00b7 Failed: the download broke off");
+            compare(Streaming.downloadLine({ state: "failed" }), "Failed");
+            compare(Streaming.downloadsSummary([], 0), "Songs kept on this device");
+            compare(Streaming.downloadsSummary([{}], 0), "1 song");
+            compare(Streaming.downloadsSummary([{}, {}, {}], 2), "3 songs \u00b7 2 downloading");
         }
 
         function test_signed_in_browse() {
@@ -532,6 +607,89 @@ Item {
             var err = null;
             store.resolve({ path: "/local.mp3" }, function(u, e) { err = e; });
             verify(err !== "");
+        }
+
+        // Downloads: only for a service that lets its music be kept; each
+        // track asked for with its names; the list kept by id; a download
+        // that becomes whole is signalled once.
+        function test_downloads() {
+            var list = [];
+            root.answers["GET /providers"] = [200, { providers: [{ id: "jamendo", name: "Jamendo", download: true },
+                                                                 { id: "youtube", name: "YouTube" }] }];
+            root.answers["GET /downloads"] = function() {
+                return [200, { downloads: list, downloading: list.filter(function(d) { return d.state !== "done"; }).length }];
+            };
+            var asked = [];
+            root.answers["POST /provider/jamendo/download"] = function(body) {
+                asked.push(body);
+                list = list.concat([{ id: "jamendo:" + body.trackId, provider: "jamendo", trackId: body.trackId, title: body.title,
+                                      artist: body.artist, album: body.album, state: "downloading", progress: 0.25 }]);
+                return [200, { download: list[list.length - 1] }];
+            };
+            store.refresh();
+            tryCompare(store, "status", "ready");
+            var song = Streaming.track({ id: "9", provider: "jamendo", title: "Blue", artist: "Sky", album: "Day", track: 2, path: "jamendo:9" }, "Jamendo");
+            var video = Streaming.track({ id: "v", provider: "youtube", title: "Clip", path: "youtube:v" }, "YouTube");
+            verify(store.canDownload(song));
+            verify(!store.canDownload(video));
+            verify(!store.canDownload({ path: "/media/internal/a.mp3" }));
+            compare(store.downloadState(song), "none");
+
+            finishedSpy.clear();
+            var error = null;
+            store.download([song, video], function(e) { error = e; });
+            tryVerify(function() { return error !== null; });
+            compare(error, "");
+            // The video was never asked for.
+            compare(asked.length, 1);
+            compare(JSON.stringify(asked[0]), JSON.stringify({ trackId: "9", title: "Blue", artist: "Sky", album: "Day", track: 2, disc: 0 }));
+            tryCompare(store, "downloading", 1);
+            compare(store.downloadState(song), "downloading");
+            compare(store.downloadList.length, 1);
+            compare(finishedSpy.count, 0);
+
+            // It becomes whole: signalled, once.
+            list = [{ id: "jamendo:9", provider: "jamendo", trackId: "9", title: "Blue", artist: "Sky", album: "Day", state: "done",
+                      progress: 1, path: "/media/internal/Music/Sky/Day/02 Blue.mp3" }];
+            store.refreshDownloads();
+            tryCompare(finishedSpy, "count", 1);
+            compare(finishedSpy.signalArguments[0][0].title, "Blue");
+            compare(store.downloadState(song), "done");
+            compare(store.downloading, 0);
+            store.refreshDownloads();
+            wait(0);
+            compare(finishedSpy.count, 1);
+
+            // Nothing that can be downloaded: no request, and it says so.
+            var before = root.calls.length;
+            error = null;
+            store.download(video, function(e) { error = e; });
+            verify(error !== null && error !== "");
+            compare(root.calls.length, before);
+
+            // A refusal is passed on.
+            root.answers["POST /provider/jamendo/download"] = [507, { error: "there is not enough free space for this track" }];
+            error = null;
+            store.download(song, function(e) { error = e; });
+            tryVerify(function() { return error !== null; });
+            compare(error, "there is not enough free space for this track");
+
+            // Stop and delete name the download by its id.
+            root.answers["POST /downloads/cancel"] = [200, { ok: true }];
+            root.answers["POST /downloads/delete"] = [200, { ok: true }];
+            root.calls = [];
+            store.cancelDownload("jamendo:9");
+            store.deleteDownload("jamendo:9");
+            var posts = root.calls.filter(function(c) { return c.method === "POST"; });
+            compare(posts.map(function(c) { return c.path + " " + c.body.id; }).join(", "),
+                    "/downloads/cancel jamendo:9, /downloads/delete jamendo:9");
+
+            // The service gone: nothing is listed as kept.
+            delete root.answers["GET /providers"];
+            store.refresh();
+            tryCompare(store, "status", "unavailable");
+            compare(store.downloadList.length, 0);
+            compare(store.downloadState(song), "none");
         }
 
         // The user's playlists on the services that have any, asked once per

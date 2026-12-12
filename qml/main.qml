@@ -157,6 +157,15 @@ WebOSWindow {
     StreamingStore {
         id: streaming
         clientName: appWindow.appId
+        // One toast when the downloads are through, not one a song.
+        property int finished: 0
+        onDownloadFinished: function(d) {
+            finished++;
+            if (downloading > 0)
+                return;
+            appWindow.notify(finished === 1 ? "“" + d.title + "” is downloaded." : finished + " songs are downloaded.");
+            finished = 0;
+        }
         preferredFormats: {
             try {
                 return JSON.parse(preferences.streamFormats) || {};
@@ -611,6 +620,7 @@ WebOSWindow {
             case "queue": appWindow.openQueue(); break;
             case "search": appWindow.openSearch(); break;
             case "preferences": appWindow.openPreferences(); break;
+            case "downloads": appWindow.openDownloads(); break;
             case "library": appWindow.closeNowPlaying(); stack.pop(null); break;
             }
             appWindow.runAction(params.action);
@@ -1541,7 +1551,59 @@ WebOSWindow {
                 appWindow.notify(Library.plural(tracks.length, "song", "songs") + " added to the queue.");
             } },
             { label: "Add to Playlist…", action: function() { appWindow.addToPlaylist(tracks.map(Streaming.stored)); } }
-        ];
+        ].concat(_downloadChoices(tracks));
+    }
+
+    /* Download, for the tracks of a service that lets its music be kept
+     * and that are not on the device yet. */
+    function _downloadChoices(tracks) {
+        var wanted = tracks.filter(function(t) {
+            if (!streaming.canDownload(t))
+                return false;
+            var st = streaming.downloadState(t);
+            return st === "none" || st === "failed";
+        });
+        if (wanted.length === 0)
+            return [];
+        return [{ label: tracks.length === 1 ? "Download" : "Download All", action: function() { appWindow.downloadTracks(wanted); } }];
+    }
+
+    function downloadTracks(tracks) {
+        streaming.download(tracks, function(error) {
+            if (error)
+                appWindow.notify(error);
+            else
+                appWindow.notify(tracks.length === 1 ? "Downloading “" + tracks[0].title + "”."
+                                                     : "Downloading " + Library.plural(tracks.length, "song", "songs") + ".");
+        });
+    }
+
+    /* The songs kept from the streaming services, and those on their way. */
+    function openDownloads() {
+        streaming.refreshDownloads();
+        var page = push("pages/DownloadsPage.qml");
+        page.objectName = "downloadsPage";
+    }
+
+    /* What can be done with a download (the daemon's, StreamingStore). */
+    function downloadMenu(d) {
+        if (!d)
+            return;
+        var choices = [];
+        if (d.state === "done") {
+            var song = library.trackFor(d.path);
+            choices.push({ label: "Play Next", action: function() { player.playNext([song]); appWindow.notify("Plays next."); } });
+            choices.push({ label: "Add to Queue", action: function() { player.enqueue([song]); appWindow.notify("Added to the queue."); } });
+            choices.push({ label: "Delete Download", destructive: true, action: function() { streaming.deleteDownload(d.id); } });
+        } else if (d.state === "failed") {
+            choices.push({ label: "Try Again", action: function() {
+                appWindow.downloadTracks([{ path: d.id, title: d.title, artist: d.artist, album: d.album, provider: d.provider, remote: true }]);
+            } });
+            choices.push({ label: "Remove", action: function() { streaming.cancelDownload(d.id); } });
+        } else {
+            choices.push({ label: "Stop Downloading", action: function() { streaming.cancelDownload(d.id); } });
+        }
+        sheet.show(d.title || "Download", choices, Streaming.downloadLine(d));
     }
 
     /* What can be done with a song. context: { playlistId, index } in a
@@ -1564,6 +1626,16 @@ WebOSWindow {
         if (library.song(song.path)) {
             choices.push({ label: "Go to Album", action: function() { appWindow.openAlbumOf(song); } });
             choices.push({ label: "Go to Artist", action: function() { appWindow.openArtistOf(song); } });
+        }
+        if (streaming.canDownload(song)) {
+            var kept = streaming.downloadState(song);
+            if (kept === "none" || kept === "failed")
+                choices.push({ label: "Download", action: function() { appWindow.downloadTracks([song]); } });
+            else if (kept === "done")
+                choices.push({ label: "Delete Download", destructive: true,
+                               action: function() { streaming.deleteDownload(Streaming.downloadId(song)); } });
+            else
+                choices.push({ label: "Stop Downloading", action: function() { streaming.cancelDownload(Streaming.downloadId(song)); } });
         }
         // A streamed track has no file to read tags from.
         if (!song.remote)

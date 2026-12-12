@@ -51,6 +51,15 @@ Item {
     // providers: [{ provider, name, playlists: [{ id, name, owner,
     // thumbnail, tracks }] }]; a service without any is left out.
     property var servicePlaylists: []
+    // The tracks kept on the device (the daemon's /downloads): the list,
+    // those running first; the same by id ("<provider>:<track id>"); and
+    // how many are running or waiting.
+    property var downloadList: []
+    property var downloads: ({})
+    property int downloading: 0
+    // A download is whole: download as /downloads gives it.
+    signal downloadFinished(var download)
+
     // The services the playlists were last asked for, so an update that
     // changes nothing does not ask again; null: not asked since a refresh.
     property var _playlistsAskedFor: null
@@ -103,11 +112,15 @@ Item {
                 store.status = "unavailable";
                 store.providers = [];
                 store.servicePlaylists = [];
+                store.downloadList = [];
+                store.downloads = {};
+                store.downloading = 0;
                 return;
             }
             store._daemonProviders = data.providers;
             store.status = "ready";
             store._update();
+            store.refreshDownloads();
         });
         // Needs "accountsservice.operation".
         accounts.call("luna://com.palm.service.accounts/listAccounts", "{}", function(message) {
@@ -200,6 +213,73 @@ Item {
                                                                                       : Streaming.album(x, name);
             }), "");
         });
+    }
+
+    /* Whether a track can be kept: its service lets its music be
+     * downloaded. */
+    function canDownload(track) {
+        var p = provider(Streaming.providerOf(track));
+        return p !== null && p.download === true && Streaming.downloadId(track) !== "";
+    }
+
+    function downloadState(track) {
+        return Streaming.downloadState(downloads, track);
+    }
+
+    function refreshDownloads() {
+        transport("GET", baseUrl + "/downloads", null, function(code, data) {
+            if (code !== 200 || !data || !Array.isArray(data.downloads))
+                return;
+            var before = store.downloads;
+            var after = Streaming.downloadsById(data.downloads);
+            store.downloadList = data.downloads.filter(function(d) { return d && after[d.id] === d; });
+            store.downloads = after;
+            store.downloading = data.downloading > 0 ? data.downloading : 0;
+            Streaming.finishedDownloads(before, after).forEach(function(d) { store.downloadFinished(d); });
+        });
+    }
+
+    // A download's progress goes up by itself: ask again while any runs.
+    Timer {
+        interval: 1500
+        repeat: true
+        running: store.status === "ready" && store.downloading > 0
+        onTriggered: store.refreshDownloads()
+    }
+
+    /* done(error): queues tracks' downloads, one request each; error is the
+     * first refusal ("" when all were taken). */
+    function download(tracks, done) {
+        var list = (Array.isArray(tracks) ? tracks : [tracks]).filter(function(t) { return store.canDownload(t); });
+        var pending = list.length, failed = "";
+        if (pending === 0) {
+            if (done)
+                done("This cannot be downloaded.");
+            return;
+        }
+        list.forEach(function(t) {
+            var parts = Streaming.split(t.path);
+            transport("POST", baseUrl + "/provider/" + encodeURIComponent(parts.provider) + "/download",
+                      Streaming.downloadRequest(t, store.providerName(parts.provider)), function(code, data) {
+                if (code !== 200 && failed === "")
+                    failed = (data && data.error) ? data.error : "The streaming service is not running.";
+                if (--pending > 0)
+                    return;
+                store.refreshDownloads();
+                if (done)
+                    done(failed);
+            });
+        });
+    }
+
+    /* A queued or running download stops; a failed one is forgotten. */
+    function cancelDownload(id) {
+        transport("POST", baseUrl + "/downloads/cancel", { id: id }, function() { store.refreshDownloads(); });
+    }
+
+    /* The download's file is removed from the device. */
+    function deleteDownload(id) {
+        transport("POST", baseUrl + "/downloads/delete", { id: id }, function() { store.refreshDownloads(); });
     }
 
     function provider(id) {
