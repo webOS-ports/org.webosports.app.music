@@ -19,6 +19,7 @@ import QtQuick
 import LunaNext.Common 0.1
 
 import "../components"
+import "../js/Streaming.js" as Streaming
 
 /*
  * The streaming services signed in in Accounts (and YouTube, which needs
@@ -37,6 +38,20 @@ Item {
         anchors.fill: parent
         clip: true
         model: view.streaming.providers
+        // The songs kept from them, once a service lets its music be
+        // downloaded or something was.
+        header: ListRow {
+            objectName: "downloadsRow"
+            readonly property bool wanted: view.streaming.downloadList.length > 0
+                                           || view.streaming.providers.some(function(p) { return p.download; })
+            theme: view.theme
+            visible: wanted
+            height: wanted ? theme.rowHeight : 0
+            title: "Downloads"
+            subtitle: Streaming.downloadsSummary(view.streaming.downloadList, view.streaming.downloading)
+            icon: "download"
+            onClicked: appWindow.openDownloads()
+        }
         delegate: ListRow {
             required property var modelData
             theme: view.theme

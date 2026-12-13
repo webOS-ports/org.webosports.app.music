@@ -85,6 +85,19 @@ QtObject {
         case "GET /podcasts/inprogress": return done(200, { episodes: [eps[1]] });
         case "GET /podcasts/downloads": return done(200, { episodes: [eps[2]] });
         case "GET /podcasts/episodes": return done(200, { podcast: {}, episodes: eps, more: true, next: 50 });
+        // A server whose songs can be kept, and three of them: one on its
+        // way, one waiting, one on the device.
+        case "GET /providers": return done(200, { providers: [{ id: "jellyfin", name: "Jellyfin", browse: true, download: true },
+                                                              { id: "jamendo", name: "Jamendo", download: true }] });
+        case "GET /downloads":
+            return done(200, { downloading: 2, downloads: [
+                { id: "jellyfin:1", provider: "jellyfin", trackId: "1", title: "A Long Song Title That Does Not Fit the Row at All",
+                  artist: "Ana Ray", album: "Red Sky", state: "downloading", progress: 0.43 },
+                { id: "jellyfin:2", provider: "jellyfin", trackId: "2", title: "Red Song 2", artist: "Ana Ray", album: "Red Sky", state: "queued" },
+                { id: "jamendo:9", provider: "jamendo", trackId: "9", title: "Sun", artist: "Cool Cats", album: "Summer Mix",
+                  state: "failed", error: "the download broke off" },
+                { id: "jellyfin:3", provider: "jellyfin", trackId: "3", title: "Deep Song 1", artist: "Ana Ray", album: "Deep Water",
+                  state: "done", progress: 1, path: album("Deep Water").tracks[0].path }] });
         }
         done(404, null);
     }
@@ -145,7 +158,14 @@ QtObject {
         ["episode-menu", function() { app.episodeMenu(run.podcastEpisode(3, { download: { state: "done" } })); }],
         ["podcast-search", function() { app.sheet.hide(); app.pageStack.pop(null); app.openPodcastSearch(); }],
         ["podcast-settings", function() { app.pageStack.pop(null); app.openPodcastSettings(); }],
-        ["exhibition", function() { app.pageStack.pop(null); app.exhibitionWanted = true; }]
+        ["streaming-downloads", function() {
+            app.pageStack.pop(null);
+            app.streaming.refresh();
+            app.pageStack.get(0).category = "streaming";
+        }],
+        ["downloads", function() { app.openDownloads(); }],
+        ["download-menu", function() { app.downloadMenu(app.streaming.downloadList[0]); }],
+        ["exhibition", function() { app.sheet.hide(); app.pageStack.pop(null); app.exhibitionWanted = true; }]
     ]
 
     property string playlistId: ""

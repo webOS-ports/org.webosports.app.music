@@ -217,7 +217,8 @@ function signedIn(daemonProviders, accountTemplateIds, icons) {
             return true;
         return videoAccount.indexOf(p.id) >= 0 && accountTemplateIds.indexOf(videoAccountPrefix + p.id) >= 0;
     }).map(function(p) {
-        return { id: p.id, name: p.name || displayName(p.id), browse: p.browse === true, icon: _iconOf(p.id, icons) };
+        return { id: p.id, name: p.name || displayName(p.id), browse: p.browse === true, download: p.download === true,
+                 icon: _iconOf(p.id, icons) };
     });
     out.sort(function(a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
     return out;
@@ -317,4 +318,75 @@ function albumDetail(al) {
     if (al && al.trackCount > 0)
         parts.push(al.trackCount + (al.trackCount === 1 ? " song" : " songs"));
     return parts.join(" · ");
+}
+
+/*
+ * Downloads: a track of a service that lets its music be kept (the daemon's
+ * /providers says "download": the user's own servers, the Internet Archive,
+ * Jamendo) becomes a file in the device's music. The daemon knows a
+ * download by "<provider>:<track id>".
+ */
+function downloadId(t) {
+    var parts = t && t.remote ? split(t.path) : null;
+    return parts && !isSpotify(t.path) ? parts.provider + ":" + parts.id : "";
+}
+
+/* What /provider/<id>/download is asked with: the names the file is called
+ * by - not the service's name where track() put it for an artist or album
+ * the service did not give. */
+function downloadRequest(t, providerName) {
+    var parts = split(t.path);
+    var artist = artistOf(t, providerName);
+    var name = providerName || displayName(parts.provider);
+    var album = String(t.album || "");
+    return { trackId: parts.id, title: String(t.title || ""), artist: artist,
+             album: album === name || album === displayName(parts.provider) ? "" : album,
+             track: t.track > 0 ? t.track : 0, disc: t.disc > 0 ? t.disc : 0 };
+}
+
+/* The daemon's /downloads list as { id: download }. */
+function downloadsById(list) {
+    var out = {};
+    (Array.isArray(list) ? list : []).forEach(function(d) {
+        if (d && typeof d.id === "string" && d.id !== "")
+            out[d.id] = d;
+    });
+    return out;
+}
+
+/* "none", "queued", "downloading", "done" or "failed". */
+function downloadState(byId, t) {
+    var d = byId ? byId[downloadId(t)] : null;
+    return d && ["queued", "downloading", "done", "failed"].indexOf(d.state) >= 0 ? d.state : "none";
+}
+
+/* The downloads that finished between two lists (before, after: by id). */
+function finishedDownloads(before, after) {
+    var out = [];
+    for (var id in after) {
+        if (after[id].state === "done" && before[id] && before[id].state !== "done")
+            out.push(after[id]);
+    }
+    return out;
+}
+
+/* The line under a download's title: its artist and how far it is. */
+function downloadLine(d) {
+    var how = "";
+    switch (d.state) {
+    case "queued": how = "Waiting"; break;
+    case "downloading": how = "Downloading " + Math.round(Math.max(0, Math.min(1, d.progress || 0)) * 100) + "%"; break;
+    case "failed": how = "Failed" + (d.error ? ": " + d.error : ""); break;
+    }
+    var who = [d.artist, d.album].filter(function(x) { return typeof x === "string" && x !== ""; }).join(" \u2014 ");
+    return who && how ? who + " \u00b7 " + how : (who || how);
+}
+
+/* "3 songs", "3 songs · 1 downloading" for the Downloads row. */
+function downloadsSummary(list, downloading) {
+    var n = (list || []).length;
+    if (n === 0)
+        return "Songs kept on this device";
+    var line = n === 1 ? "1 song" : n + " songs";
+    return downloading > 0 ? line + " \u00b7 " + downloading + " downloading" : line;
 }

@@ -108,6 +108,18 @@ Tablet (TouchPad, 1024x768):
   playlist keeps their title and cover); the queue keeps them across
   restarts.
 
+- Downloads: the songs of a service that lets its music be kept - your
+  own Jellyfin, Emby, Plex or Subsonic server, the Internet Archive,
+  Jamendo - can be downloaded from a song's menu, or a whole album or
+  playlist with Download All. The music streaming service fetches them
+  (`/provider/<id>/download`, `/downloads`) into
+  `/media/internal/Music/<artist>/<album>/`, so they are in the library as
+  any other song and play without a connection; the streamed track itself
+  plays from the file too. Downloads, at the top of Streaming, lists them
+  with how far each is, to stop one or delete its file. The services that
+  only stream (Spotify, Tidal, Deezer, Qobuz, Apple Music, YouTube,
+  SoundCloud) and the radio have no Download.
+
 **Podcasts**
 - A Podcasts tab: find a podcast in the webOS Archive podcast directory
   (podcasts.webosarchive.org, the one drPodder uses) or by its feed's
@@ -166,7 +178,7 @@ Tablet (TouchPad, 1024x768):
 **Launch parameters**, for launcher shortcuts and tests:
 `{"action": "play" | "pause" | "toggle" | "next" | "previous" | "shuffleAll"}`,
 `{"category": "albums" | "artists" | "songs" | "genres" | "playlists" | "folders"}`,
-`{"page": "nowPlaying" | "queue" | "search" | "preferences" | "library"}`,
+`{"page": "nowPlaying" | "queue" | "search" | "preferences" | "downloads" | "library"}`,
 `{"target": "<path, file:// URL or <provider>:<id>>"}` (with `title`,
 `artist`, `artUrl` for a stream), `{"search": "<text>"}`, and exhibition's
 `{"windowType": "dockModeWindow", "dockMode": true}`.
